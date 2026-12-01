@@ -30,9 +30,9 @@ jobs:
           import re
           p = Path("app/build.gradle.kts")
           s = p.read_text()
-          s2, n = re.subn(r'(?m)^(\\s*minSdk\\s*=\\s*)26\\b', r'\\g<1>29', s)
+          s2, n = re.subn(r'(?m)^(\s*minSdk\s*=\s*)26\b', r'\g<1>29', s)
           if n == 0:
-              s2, n = re.subn(r'(?m)^(\\s*minSdkVersion\\s+|\\s*minSdkVersion\\s*=\\s*)26\\b', r'\\g<1>29', s)
+              s2, n = re.subn(r'(?m)^(\s*minSdkVersion\s+|\s*minSdkVersion\s*=\s*)26\b', r'\g<1>29', s)
           if n == 0:
               raise SystemExit("No se encontró minSdk 26 en app/build.gradle.kts; no se modificó la plataforma")
           p.write_text(s2)
