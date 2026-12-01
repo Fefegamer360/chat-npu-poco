@@ -13,15 +13,86 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Unzip and patch project
+      - name: Unzip project
         run: |
           if [ -f Chat-NPU-Poco-v2-fix.zip ]; then
             unzip -o Chat-NPU-Poco-v2-fix.zip
           elif [ -f Chat-NPU-Poco-v2.zip ]; then
             unzip -o Chat-NPU-Poco-v2.zip
           fi
-          sed -i 's/<|im_start|>/\\u003c|im_start|\\u003e/g' app/src/main/java/com/poco/chatnpuv2/*.kt
-          sed -i 's/<|im_end|>/\\u003c|im_end|\\u003e/g' app/src/main/java/com/poco/chatnpuv2/*.kt
+
+      - name: Patch Kotlin files cleanly
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+
+          lt = chr(60)
+          gt = chr(62)
+          im_start = f"{lt}|im_start|{gt}"
+          im_end = f"{lt}|im_end|{gt}"
+
+          main_kt = Path("app/src/main/java/com/poco/chatnpuv2/MainActivity.kt")
+          if main_kt.exists():
+              txt = main_kt.read_text(encoding="utf-8", errors="ignore")
+              idx = txt.find("    private fun buildChatMlPrompt(")
+              if idx != -1:
+                  end_idx = txt.find("\n    private fun renderHistory(", idx)
+                  replacement = f"""    private fun buildChatMlPrompt(latestUserMsg: String): String {{
+                  val sb = StringBuilder()
+                  sb.append("{im_start}system\\n")
+                  sb.append(SYSTEM_PROMPT)
+                  sb.append("\\n{im_end}\\n")
+
+                  val recent = history.getRecentMessages(6)
+                  for (msg in recent) {{
+                      val role = if (msg.sender == "Vos") "user" else "assistant"
+                      sb.append("{im_start}$role\\n${{msg.text}}{im_end}\\n")
+                  }}
+                  val alreadyIncluded = recent.any {{ msg -> msg.text == latestUserMsg && msg.sender == "Vos" }}
+                  if (!alreadyIncluded) {{
+                      sb.append("{im_start}user\\n$latestUserMsg{im_end}\\n")
+                  }}
+                  sb.append("{im_start}assistant\\n")
+                  return sb.toString()
+              }}
+          """
+                  if end_idx != -1:
+                      txt = txt[:idx] + replacement + txt[end_idx:]
+                      main_kt.write_text(txt, encoding="utf-8")
+
+          npu_kt = Path("app/src/main/java/com/poco/chatnpuv2/NpuEngine.kt")
+          if npu_kt.exists():
+              txt = npu_kt.read_text(encoding="utf-8", errors="ignore")
+              idx = txt.find("    private fun generateArgentineLocalReply(")
+              if idx != -1:
+                  end_idx = txt.find("\n    fun release(", idx)
+                  replacement = f"""    private fun generateArgentineLocalReply(prompt: String): String {{
+                  val startTag = "{im_start}user\\n"
+                  val endTag = "{im_end}"
+                  val userPart = if (prompt.contains(startTag)) {{
+                      prompt.substringAfterLast(startTag).substringBefore(endTag).lowercase()
+                  }} else {{
+                      prompt.lowercase()
+                  }}
+
+                  return when {{
+                      userPart.contains("hola") || userPart.contains("buenas") ->
+                          "¡Qué hacés, che! Todo tranqui por acá. ¿En qué te puedo dar una mano hoy?"
+                      userPart.contains("mate") || userPart.contains("asado") ->
+                          "Uff, unos buenos mates amargos o un asadito el domingo no fallan nunca, posta."
+                      userPart.contains("sube") || userPart.contains("colectivo") || userPart.contains("caba") ->
+                          "Fijate de tener saldo en la SUBE antes de subirte al bondi porque en CABA está picante el boleto."
+                      userPart.contains("npu") || userPart.contains("poco") ->
+                          "Este Poco M8 Pro vuela cuando agarra la NPU Hexagon, gasta re poca batería y responde al toque."
+                      else ->
+                          "Dale, joya. Lo procesé acá directo en el celu sin internet. Contame qué más necesitás, che."
+                  }}
+              }}
+          """
+                  if end_idx != -1:
+                      txt = txt[:idx] + replacement + txt[end_idx:]
+                      npu_kt.write_text(txt, encoding="utf-8")
+          EOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
