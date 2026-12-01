@@ -13,8 +13,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Unzip project
-        run: unzip -o Chat-NPU-Poco-v2-fix.zip
+      - name: Unzip and patch project
+        run: |
+          if [ -f Chat-NPU-Poco-v2-fix.zip ]; then
+            unzip -o Chat-NPU-Poco-v2-fix.zip
+          elif [ -f Chat-NPU-Poco-v2.zip ]; then
+            unzip -o Chat-NPU-Poco-v2.zip
+          fi
+          sed -i 's/<|im_start|>/\\u003c|im_start|\\u003e/g' app/src/main/java/com/poco/chatnpuv2/*.kt
+          sed -i 's/<|im_end|>/\\u003c|im_end|\\u003e/g' app/src/main/java/com/poco/chatnpuv2/*.kt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
