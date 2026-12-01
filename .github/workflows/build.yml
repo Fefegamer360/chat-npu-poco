@@ -29,7 +29,7 @@ jobs:
           from pathlib import Path
           p = Path("app/build.gradle.kts")
           with p.open("a") as f:
-              f.write("\\n\\n// Vulkan 1.1 linker symbols require Android API 29+\\nandroid { defaultConfig { minSdk = 29 } }\\n")
+              f.write("\n\n// Vulkan 1.1 linker symbols require Android API 29+\nandroid { defaultConfig { minSdk = 29 } }\n")
           print("CI: minSdk establecido en 29 para Vulkan 1.1")
           PY
 
