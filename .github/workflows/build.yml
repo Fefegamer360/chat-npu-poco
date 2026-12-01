@@ -5,22 +5,24 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Descomprimir ChatNpuPocoV2.zip (si está en el repo)
+      - name: Descomprimir proyecto
         run: |
+          set -euo pipefail
           if [ -f ChatNpuPocoV2.zip ]; then
             unzip -o ChatNpuPocoV2.zip -d .
-            echo "Proyecto descomprimido."
-          else
-            echo "No hay ZIP en el repo, uso los archivos tal cual."
           fi
+          test -f settings.gradle.kts
+          test -f app/src/main/cpp/CMakeLists.txt
 
       - name: Java 17
         uses: actions/setup-java@v4
@@ -28,7 +30,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Dependencias de sistema (Vulkan, shaders)
+      - name: Dependencias Vulkan del host
         run: |
           sudo apt-get update
           sudo apt-get install -y glslc libvulkan-dev
@@ -39,42 +41,57 @@ jobs:
             https://github.com/ggerganov/llama.cpp \
             app/src/main/cpp/llama.cpp
 
-      - name: Compilar vulkan-shaders-gen para el host (x86)
+      - name: Agregar encabezados oficiales Vulkan-Hpp
         run: |
+          git clone --depth 1 --branch v1.3.290 \
+            https://github.com/KhronosGroup/Vulkan-Headers \
+            app/src/main/cpp/Vulkan-Headers
+          # El NDK trae los headers C de Vulkan, pero no vulkan.hpp.
+          # GGML Vulkan de llama.cpp b3600 necesita Vulkan-Hpp.
+          sed -i '/set(LLAMA_DIR/a include_directories("${CMAKE_CURRENT_SOURCE_DIR}/Vulkan-Headers/include")' \
+            app/src/main/cpp/CMakeLists.txt
+          grep -n 'Vulkan-Headers/include' app/src/main/cpp/CMakeLists.txt
+
+      - name: Compilar vulkan-shaders-gen para el host
+        run: |
+          set -euo pipefail
           SRC="$GITHUB_WORKSPACE/app/src/main/cpp/llama.cpp/ggml/src/vulkan-shaders"
           test -f "$SRC/vulkan-shaders-gen.cpp"
-          g++ -std=c++17 -O2 "$SRC/vulkan-shaders-gen.cpp" -o "$RUNNER_TEMP/vulkan-shaders-gen"
+          g++ -std=c++17 -O2 -pthread "$SRC/vulkan-shaders-gen.cpp" \
+            -o "$RUNNER_TEMP/vulkan-shaders-gen"
           sudo install -m 755 "$RUNNER_TEMP/vulkan-shaders-gen" /usr/local/bin/vulkan-shaders-gen
-          which vulkan-shaders-gen
+          vulkan-shaders-gen --help >/dev/null 2>&1 || true
 
       - name: Instalar NDK y CMake
         run: |
-          set -e
+          set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK"
-
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
-            echo "sdkmanager no encontrado, instalando cmdline-tools..."
             mkdir -p "$SDK/cmdline-tools"
-            curl -sSL -o /tmp/cmdtools.zip \
+            curl -fsSL -o /tmp/cmdtools.zip \
               https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p /tmp/cmdtools
             unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
             rm -rf "$SDK/cmdline-tools/latest"
             mv /tmp/cmdtools/cmdline-tools "$SDK/cmdline-tools/latest"
           fi
-
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "ndk;27.0.12077973" "cmake;3.22.1"
-
           echo "ANDROID_NDK_HOME=$SDK/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Cache NDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          key: ${{ runner.os }}-ndk-27.0.12077973
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Generar gradle wrapper
+      - name: Generar Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
       - name: Compilar APK debug
