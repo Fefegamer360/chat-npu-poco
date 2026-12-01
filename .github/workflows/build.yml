@@ -31,7 +31,24 @@ jobs:
       - name: Dependencias de sistema (Vulkan, shaders)
         run: |
           sudo apt-get update
-          sudo apt-get install -y glslc libvulkan-dev
+          sudo apt-get install -y glslc libvulkan-dev cmake ninja-build
+
+      - name: Clonar llama.cpp
+        run: |
+          git clone --depth 1 --branch b3600 \
+            https://github.com/ggerganov/llama.cpp \
+            app/src/main/cpp/llama.cpp
+
+      - name: Compilar vulkan-shaders-gen para el host (x86)
+        run: |
+          SRC="$GITHUB_WORKSPACE/app/src/main/cpp/llama.cpp/ggml/src/vulkan-shaders"
+          cmake -S "$SRC" -B "$RUNNER_TEMP/vsg" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/vsg" --target vulkan-shaders-gen -j
+          BIN=$(find "$RUNNER_TEMP/vsg" -name vulkan-shaders-gen -type f | head -n 1)
+          test -n "$BIN"
+          sudo install -m 755 "$BIN" /usr/local/bin/vulkan-shaders-gen
+          vulkan-shaders-gen --help > /dev/null 2>&1 || true
+          which vulkan-shaders-gen
 
       - name: Instalar NDK y CMake
         run: |
@@ -54,12 +71,6 @@ jobs:
           "$SDKMANAGER" "ndk;27.0.12077973" "cmake;3.22.1"
 
           echo "ANDROID_NDK_HOME=$SDK/ndk/27.0.12077973" >> "$GITHUB_ENV"
-
-      - name: Clonar llama.cpp
-        run: |
-          git clone --depth 1 --branch b3600 \
-            https://github.com/ggerganov/llama.cpp \
-            app/src/main/cpp/llama.cpp
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
