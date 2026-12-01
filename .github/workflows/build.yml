@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -15,7 +16,6 @@ jobs:
       - name: Descomprimir ChatNpuPocoV2.zip (si está en el repo)
         run: |
           if [ -f ChatNpuPocoV2.zip ]; then
-            sudo apt-get install -y unzip
             unzip -o ChatNpuPocoV2.zip -d .
             echo "Proyecto descomprimido."
           else
@@ -28,12 +28,32 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Dependencias nativas (NDK, CMake, Vulkan)
+      - name: Dependencias de sistema (Vulkan, shaders)
         run: |
           sudo apt-get update
           sudo apt-get install -y glslc libvulkan-dev
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Instalar NDK y CMake
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK"
+
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager no encontrado, instalando cmdline-tools..."
+            mkdir -p "$SDK/cmdline-tools"
+            curl -sSL -o /tmp/cmdtools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+            rm -rf "$SDK/cmdline-tools/latest"
+            mv /tmp/cmdtools/cmdline-tools "$SDK/cmdline-tools/latest"
+          fi
+
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;27.0.12077973" "cmake;3.22.1"
+
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.0.12077973" >> "$GITHUB_ENV"
 
       - name: Clonar llama.cpp
         run: |
@@ -59,3 +79,4 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
