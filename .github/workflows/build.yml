@@ -1,120 +1,117 @@
+
 name: Unpack and Build APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build Debug APK
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Descargar el repositorio
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # 2. Extraer el proyecto
       - name: Unzip project
+        shell: bash
         run: |
-          if [ -f Chat-NPU-Poco-v2-fix.zip ]; then
-            unzip -o Chat-NPU-Poco-v2-fix.zip
-          elif [ -f Chat-NPU-Poco-v2.zip ]; then
-            unzip -o Chat-NPU-Poco-v2.zip
+          set -e
+
+          if [ -f "Chat-NPU-Poco-v2-fix.zip" ]; then
+            unzip -o "Chat-NPU-Poco-v2-fix.zip"
+          elif [ -f "Chat-NPU-Poco-v2.zip" ]; then
+            unzip -o "Chat-NPU-Poco-v2.zip"
           fi
 
-      - name: Patch Kotlin files cleanly
-        run: |
-          python3 - << 'EOF'
-          from pathlib import Path
+          echo "Searching for Android project..."
 
-          lt = chr(60)
-          gt = chr(62)
-          im_start = f"{lt}|im_start|{gt}"
-          im_end = f"{lt}|im_end|{gt}"
+          PROJECT_DIR=$(find . -type f -name "settings.gradle*" \
+            -not -path "*/.gradle/*" \
+            | head -n 1 | xargs dirname)
 
-          main_kt = Path("app/src/main/java/com/poco/chatnpuv2/MainActivity.kt")
-          if main_kt.exists():
-              txt = main_kt.read_text(encoding="utf-8", errors="ignore")
-              idx = txt.find("    private fun buildChatMlPrompt(")
-              if idx != -1:
-                  end_idx = txt.find("\n    private fun renderHistory(", idx)
-                  replacement = f"""    private fun buildChatMlPrompt(latestUserMsg: String): String {{
-                  val sb = StringBuilder()
-                  sb.append("{im_start}system\\n")
-                  sb.append(SYSTEM_PROMPT)
-                  sb.append("\\n{im_end}\\n")
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android project not found."
+            exit 1
+          fi
 
-                  val recent = history.getRecentMessages(6)
-                  for (msg in recent) {{
-                      val role = if (msg.sender == "Vos") "user" else "assistant"
-                      sb.append("{im_start}$role\\n${{msg.text}}{im_end}\\n")
-                  }}
-                  val alreadyIncluded = recent.any {{ msg -> msg.text == latestUserMsg && msg.sender == "Vos" }}
-                  if (!alreadyIncluded) {{
-                      sb.append("{im_start}user\\n$latestUserMsg{im_end}\\n")
-                  }}
-                  sb.append("{im_start}assistant\\n")
-                  return sb.toString()
-              }}
-          """
-                  if end_idx != -1:
-                      txt = txt[:idx] + replacement + txt[end_idx:]
-                      main_kt.write_text(txt, encoding="utf-8")
+          echo "Project directory: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          npu_kt = Path("app/src/main/java/com/poco/chatnpuv2/NpuEngine.kt")
-          if npu_kt.exists():
-              txt = npu_kt.read_text(encoding="utf-8", errors="ignore")
-              idx = txt.find("    private fun generateArgentineLocalReply(")
-              if idx != -1:
-                  end_idx = txt.find("\n    fun release(", idx)
-                  replacement = f"""    private fun generateArgentineLocalReply(prompt: String): String {{
-                  val startTag = "{im_start}user\\n"
-                  val endTag = "{im_end}"
-                  val userPart = if (prompt.contains(startTag)) {{
-                      prompt.substringAfterLast(startTag).substringBefore(endTag).lowercase()
-                  }} else {{
-                      prompt.lowercase()
-                  }}
-
-                  return when {{
-                      userPart.contains("hola") || userPart.contains("buenas") ->
-                          "¡Qué hacés, che! Todo tranqui por acá. ¿En qué te puedo dar una mano hoy?"
-                      userPart.contains("mate") || userPart.contains("asado") ->
-                          "Uff, unos buenos mates amargos o un asadito el domingo no fallan nunca, posta."
-                      userPart.contains("sube") || userPart.contains("colectivo") || userPart.contains("caba") ->
-                          "Fijate de tener saldo en la SUBE antes de subirte al bondi porque en CABA está picante el boleto."
-                      userPart.contains("npu") || userPart.contains("poco") ->
-                          "Este Poco M8 Pro vuela cuando agarra la NPU Hexagon, gasta re poca batería y responde al toque."
-                      else ->
-                          "Dale, joya. Lo procesé acá directo en el celu sin internet. Contame qué más necesitás, che."
-                  }}
-              }}
-          """
-                  if end_idx != -1:
-                      txt = txt[:idx] + replacement + txt[end_idx:]
-                      npu_kt.write_text(txt, encoding="utf-8")
-          EOF
-
+      # 3. Configurar Java
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
 
-      - name: Accept Android SDK Licenses & Install NDK/CMake
-        run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
+      # 4. Configurar Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Generate Gradle Wrapper
+      # 5. Instalar componentes necesarios
+      - name: Install Android SDK components
         run: |
-          gradle wrapper --gradle-version 8.7
+          sdkmanager --licenses
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "cmake;3.22.1" \
+            "ndk;26.1.10909125"
+
+      # 6. Configurar Gradle
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      # 7. Generar Gradle Wrapper si falta
+      - name: Prepare Gradle Wrapper
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ ! -f "./gradlew" ]; then
+            gradle wrapper --gradle-version 8.7
+          fi
+
           chmod +x ./gradlew
 
+      # 8. Compilar APK
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          ./gradlew assembleDebug \
+            --stacktrace \
+            --no-daemon
 
+      # 9. Verificar APK
+      - name: Verify APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      # 10. Publicar APK
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Chat-NPU-Poco-v2-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
