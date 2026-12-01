@@ -31,7 +31,7 @@ jobs:
       - name: Dependencias de sistema (Vulkan, shaders)
         run: |
           sudo apt-get update
-          sudo apt-get install -y glslc libvulkan-dev cmake ninja-build
+          sudo apt-get install -y glslc libvulkan-dev
 
       - name: Clonar llama.cpp
         run: |
@@ -42,12 +42,9 @@ jobs:
       - name: Compilar vulkan-shaders-gen para el host (x86)
         run: |
           SRC="$GITHUB_WORKSPACE/app/src/main/cpp/llama.cpp/ggml/src/vulkan-shaders"
-          cmake -S "$SRC" -B "$RUNNER_TEMP/vsg" -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/vsg" --target vulkan-shaders-gen -j
-          BIN=$(find "$RUNNER_TEMP/vsg" -name vulkan-shaders-gen -type f | head -n 1)
-          test -n "$BIN"
-          sudo install -m 755 "$BIN" /usr/local/bin/vulkan-shaders-gen
-          vulkan-shaders-gen --help > /dev/null 2>&1 || true
+          test -f "$SRC/vulkan-shaders-gen.cpp"
+          g++ -std=c++17 -O2 "$SRC/vulkan-shaders-gen.cpp" -o "$RUNNER_TEMP/vulkan-shaders-gen"
+          sudo install -m 755 "$RUNNER_TEMP/vulkan-shaders-gen" /usr/local/bin/vulkan-shaders-gen
           which vulkan-shaders-gen
 
       - name: Instalar NDK y CMake
